@@ -1,0 +1,308 @@
+# Exercise: Should We Open the Window?
+
+**AI in Technical Systems — Session 4 Hands-on**
+
+You have ~50 minutes. The goal is to turn a number into a decision —
+and to discover, along the way, why a single accuracy figure can lie.
+
+---
+
+## How to start
+
+If you cloned this repository: open it in XaresAICoder (or in your
+local VS Code), install the requirements with
+`pip install -r requirements.txt --break-system-packages`, then read
+the rest of this README and start with Tier 1.
+
+If you are working with the AI agent inside XaresAICoder, the agent
+already knows the rules of this exercise (see `AGENTS.md`). Just talk
+to it.
+
+---
+
+## The Story
+
+Same classroom as Session 3. Same dataset (`classroom_3weeks.csv`,
+device `d223df`, Kocherstetten primary school, 3 weeks at 1-minute
+resolution). Different question.
+
+In Session 3 you forecast IAQ as a number. Today the building manager
+is impatient. She does not want a number; she wants a switch. The
+window controller in the lecture hall takes a single binary input
+every minute: **open** or **wait**. Her question is direct:
+
+> From the meiluft::Stick readings alone, can a classifier decide
+> reliably enough to be put in charge of the actuator?
+
+This is the classification analogue of the Session 2 soft sensor.
+Same data, same room, same engineering instinct — replace something
+expensive (in this case, a building manager who has to remember to
+open the window) with something cheap (a model). The question is
+whether the model can make the decision well enough that no one
+wants the building manager back.
+
+### The label
+
+We define the truth label deterministically from the IAQ column:
+
+> **`ventilate` (1)** whenever IAQ > 100, **`wait` (0)** otherwise.
+
+The threshold of 100 is the boundary the BME680 itself flags as
+moderate-to-poor air quality, so it is a defensible engineering
+choice rather than an arbitrary cutoff.
+
+This means there is a perfect rule — `IAQ > 100` — that achieves
+100% accuracy. The exercise is **not** to discover that rule. The
+exercise is to discover what happens when you forbid the model
+from seeing IAQ directly and force it to predict the label from
+the *other* sensors plus the calendar. That is the realistic case:
+imagine a future deployment where the IAQ sensor has failed and
+all you have left are temperature, humidity, lux, and pressure.
+
+---
+
+## The Setup
+
+In this repository you will find:
+
+- `data/classroom_3weeks.csv` — the same dataset you used in Session 3.
+  Columns: timestamp, iaq, co2, voc, temp, hum, pressure, gas, lux.
+- This README.
+
+You will work with the AI agent in XaresAICoder. Talk to it. Ask
+it to explain things. **Read every line it produces before running
+it.** And — important today — **never let IAQ end up as a feature**.
+We come back to this in every tier.
+
+---
+
+## Tier 1 — The Rule-Based Baseline (~20 min)
+
+Before training any model, build the dumbest reasonable rule a human
+engineer would write without any ML at all. This is the same
+baseline-first habit from Session 2, applied to classification.
+
+The rule we will use: **predict `ventilate` whenever the temperature
+is above 23 °C.** This is a guess that an engineer might genuinely
+make ("warm room → people breathing → bad air") without looking at
+any data. It will turn out to be a poor rule. That is the point.
+
+### What to ask the AI agent
+
+Try a prompt like:
+
+> Load `data/classroom_3weeks.csv` with pandas. Parse the timestamp
+> column as datetime and set it as the index. Derive a binary label
+> column called `needs_vent`: 1 whenever `iaq > 100`, 0 otherwise.
+> Then split the dataset chronologically: weeks 1+2 for training,
+> week 3 for testing. (Never shuffle.)
+>
+> Build a "model" that predicts `ventilate` (1) whenever `temp > 23`,
+> and `wait` (0) otherwise. Apply this rule to the week-3 test set.
+> Print the **confusion matrix** and the **classification report**
+> (precision, recall, F1, accuracy) using sklearn.
+
+### What you should learn
+
+- A baseline does not need to be a model. A simple rule, written by
+  hand, gives you a number to beat.
+- The confusion matrix is the foundation of every classification
+  metric. Look at all four cells — TP, TN, FP, FN — before you
+  read any single number.
+- High accuracy can hide a useless classifier. If most hours are
+  `wait`, a rule that always says `wait` will score well on
+  accuracy but catch zero ventilation events.
+
+### Common issues
+
+- The agent might use `train_test_split` with default settings, which
+  shuffles. Ask: *"Are you splitting chronologically? Show me the
+  exact lines."* For this exercise, slice the DataFrame manually by
+  date.
+- The agent might report only accuracy. Insist: *"I want the
+  confusion matrix and precision/recall/F1, not just accuracy."*
+
+### What numbers you should see
+
+For this rule, on this dataset, expect roughly:
+
+- Accuracy: 0.55–0.70 (looks okay-ish — but this is the trap)
+- Precision: 0.40–0.50
+- Recall: 0.25–0.35
+- **F1: 0.30–0.40** ← *this is your floor*
+
+Write down your F1. It is the number every later tier has to beat.
+
+---
+
+## Tier 2 — Logistic Regression with Cross-Validation (~25 min)
+
+Now build a real classifier with proper feature engineering and
+honest evaluation.
+
+### What to do
+
+Engineer the same kinds of features you used in Session 3 — calendar
+features (`hour`, `day_of_week`, `is_weekend`), lag features on
+temperature and humidity (`temp_lag_1h`, `hum_lag_1h`, etc.), and
+the auxiliary sensors (lux, pressure, co2 — but **not iaq**). Train
+a sklearn `LogisticRegression`. Evaluate it not with a single
+chronological split but with **`TimeSeriesSplit`** — five folds,
+expanding window. Report mean F1 ± one standard deviation, plus
+the confusion matrix on the final fold.
+
+### What to ask the AI agent
+
+> Starting from the cleaned hourly DataFrame with the `needs_vent`
+> label, build the following features:
+>
+> - Calendar: `hour`, `day_of_week`, `is_weekend` (binary)
+> - Lags on temperature and humidity: shift by 1h, 6h, 24h
+> - Auxiliary sensors at the current row: `temp`, `hum`, `lux`,
+>   `pressure` (do **not** include `iaq` — it defines the label)
+>
+> Drop the rows with NaN from the lag shifts. Then train a
+> `LogisticRegression(max_iter=1000)` and evaluate it with
+> `TimeSeriesSplit(n_splits=5)` using F1 as the scoring metric.
+> Print the mean F1 and the standard deviation across folds.
+> Also print the confusion matrix on the last fold.
+
+### What you should learn
+
+- Cross-validation gives you a *distribution* of scores, not a
+  single point. The standard deviation tells you how robust the
+  model is across different time windows. A model with F1 = 0.75 ±
+  0.04 is genuinely solid; F1 = 0.75 ± 0.20 is a coin flip.
+- `TimeSeriesSplit` is the only honest cross-validation for
+  time-series classification. Regular k-fold would shuffle and
+  leak the future, exactly as in Session 3.
+- Excluding IAQ from the features feels wrong, but is correct.
+  IAQ defines the label — including it would give the model a
+  trivially perfect predictor and teach you nothing.
+
+### Common issues
+
+- The agent includes `iaq` as a feature anyway. Stop and ask:
+  *"Where does my label come from?"* If you see F1 ≈ 1.0, that
+  is the bug.
+- The agent uses `KFold` instead of `TimeSeriesSplit`. Ask:
+  *"Why does this dataset need TimeSeriesSplit?"* (Answer:
+  because shuffling rows in time would put a row from Monday
+  10:00 in train and Monday 10:05 in test — leakage via
+  temporal proximity.)
+- The lag features create NaNs at the start. Drop those rows
+  before splitting; sklearn cannot train on NaNs.
+
+### What numbers you should see
+
+Expect roughly:
+
+- **F1: 0.70–0.80 ± 0.04** across the five folds
+- A meaningful jump above the rule-based baseline (you should
+  roughly double the F1)
+
+---
+
+## Tier 3 — Random Forest and the Cost Question (~25 min)
+
+Same evaluation routine. New model. And — at the end — one
+real engineering decision to defend in writing.
+
+### What to do
+
+Swap the `LogisticRegression` for a `RandomForestClassifier` with
+default hyperparameters. Re-run the same `TimeSeriesSplit`
+evaluation. Compare not just the F1 but also the precision and
+recall **separately**. Then think about the cost question and
+write your answer in your notebook.
+
+### What to ask the AI agent
+
+> Now train a `RandomForestClassifier(n_estimators=100, random_state=0)`
+> on the same features. Use the same `TimeSeriesSplit(n_splits=5)`.
+> Print mean F1 ± std, mean precision ± std, and mean recall ± std.
+> Also print the confusion matrix on the last fold and the
+> `feature_importances_` of the trained model.
+
+### What you should learn
+
+- Random Forest typically beats logistic regression on tabular data
+  with non-linear structure, with almost no tuning. That is why it
+  is the engineering default.
+- Looking at precision and recall separately reveals trade-offs
+  that F1 hides. Two models with the same F1 can behave very
+  differently — one cautious, one aggressive.
+- `feature_importances_` is your sanity check. The features the
+  forest leans on most should make physical sense. If they do not,
+  something is wrong.
+
+### The cost question (write this in your notebook)
+
+In this application — a window controller in a lecture hall —
+which kind of mistake is more expensive?
+
+- **A false positive** (the model says ventilate, but the air is
+  actually fine): the window opens unnecessarily. Lectures get
+  briefly noisy and cold; the heating runs harder.
+- **A false negative** (the model says wait, but the air is
+  actually bad): the window stays closed. The room gets stuffy;
+  students get drowsy; the lecture quality drops.
+
+Would you rather have a model with **higher precision** (fewer
+false alarms) or **higher recall** (fewer missed cases)? Defend
+your answer in one paragraph. There is no single right answer —
+but the answer must be argued from the cost structure of the
+problem, not from which model has the higher F1.
+
+### What numbers you should see
+
+Expect roughly:
+
+- **F1: 0.78–0.85 ± 0.03**
+- Slightly higher than Tier 2; the gap is usually 5–10 points
+- Precision and recall in the 0.78–0.85 range, with a small
+  asymmetry (often recall > precision for this problem)
+
+---
+
+## When You're Done
+
+Whatever stage you reached, write down — for yourself — answers to:
+
+1. What was your Tier 1 baseline F1?
+2. What was your Tier 2 LogReg F1 ± std?
+3. What was your Tier 3 Random Forest F1 ± std?
+4. Which features did the Random Forest lean on most?
+5. Did you choose precision or recall as the more important metric
+   for this application? Why?
+
+We will discuss in the wrap-up.
+
+---
+
+## If You Finish Early
+
+A few directions to explore on your own. Pick one:
+
+- **Inspect a single tree.** Print one tree from the forest with
+  `sklearn.tree.export_text(rf.estimators_[0])`. Read the rules
+  the algorithm learned. Do they look sensible?
+- **Sweep the decision threshold.** A `LogisticRegression` model
+  has a `predict_proba` method. By default, sklearn predicts
+  `1` whenever the probability exceeds 0.5. Try 0.3 (more
+  aggressive — more recall, less precision) and 0.7 (more
+  conservative — more precision, less recall). Plot the precision
+  and recall as you sweep the threshold from 0.1 to 0.9. This is
+  a precision-recall curve; it shows the trade-off you defended
+  in writing.
+- **Try an aggressive label.** Re-derive the label as `iaq > 150`
+  (only flag *severe* air quality). The classes become much more
+  imbalanced — most hours are `wait`. Re-train and check what
+  happens to accuracy versus F1. This is the class-imbalance
+  trap from the lecture, on your own data.
+- **Add the lux signal.** Light correlates with daytime activity.
+  Add `lux`, `lux_lag_1h`, `lux_lag_6h` as features. Does the
+  Random Forest lean on them? Does F1 improve?
+
+These are not required. They are things you would do if this were
+your real engineering project.
