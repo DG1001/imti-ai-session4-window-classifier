@@ -83,9 +83,9 @@ engineer would write without any ML at all. This is the same
 baseline-first habit from Session 2, applied to classification.
 
 The rule we will use: **predict `ventilate` whenever the temperature
-is above 23 °C.** This is a guess that an engineer might genuinely
+is above 21 °C.** This is a guess that an engineer might genuinely
 make ("warm room → people breathing → bad air") without looking at
-any data. It will turn out to be a poor rule. That is the point.
+any data. It is not a great rule. That is the point.
 
 ### What to ask the AI agent
 
@@ -97,7 +97,7 @@ Try a prompt like:
 > Then split the dataset chronologically: weeks 1+2 for training,
 > week 3 for testing. (Never shuffle.)
 >
-> Build a "model" that predicts `ventilate` (1) whenever `temp > 23`,
+> Build a "model" that predicts `ventilate` (1) whenever `temp > 21`,
 > and `wait` (0) otherwise. Apply this rule to the week-3 test set.
 > Print the **confusion matrix** and the **classification report**
 > (precision, recall, F1, accuracy) using sklearn.
@@ -126,10 +126,10 @@ Try a prompt like:
 
 For this rule, on this dataset, expect roughly:
 
-- Accuracy: 0.55–0.70 (looks okay-ish — but this is the trap)
-- Precision: 0.40–0.50
-- Recall: 0.25–0.35
-- **F1: 0.30–0.40** ← *this is your floor*
+- Accuracy: 0.78–0.82
+- Precision: 0.65–0.75
+- Recall: 0.60–0.70
+- **F1: 0.65–0.70** ← *this is your floor*
 
 Write down your F1. It is the number every later tier has to beat.
 
@@ -145,11 +145,20 @@ honest evaluation.
 Engineer the same kinds of features you used in Session 3 — calendar
 features (`hour`, `day_of_week`, `is_weekend`), lag features on
 temperature and humidity (`temp_lag_1h`, `hum_lag_1h`, etc.), and
-the auxiliary sensors (lux, pressure, co2 — but **not iaq**). Train
-a sklearn `LogisticRegression`. Evaluate it not with a single
-chronological split but with **`TimeSeriesSplit`** — five folds,
-expanding window. Report mean F1 ± one standard deviation, plus
-the confusion matrix on the final fold.
+the auxiliary sensors that are **not derived from the gas sensor**:
+`temp`, `hum`, `lux`, `pressure`. Train a sklearn `LogisticRegression`.
+Evaluate it not with a single chronological split but with
+**`TimeSeriesSplit`** — five folds, expanding window. Report mean F1 ±
+one standard deviation, plus the confusion matrix on the final fold.
+
+> **A subtler leakage trap.** The label is `iaq > 100`, so the obvious
+> rule is "do not use `iaq` as a feature." But the BME680 sensor
+> computes IAQ from the same gas-sensor reading that produces `co2`,
+> `voc`, and `gas`. These three columns are different *post-processing*
+> of the same underlying sensor that defines the label. Including them
+> as features is a more subtle form of leakage — the model effectively
+> sees IAQ in disguise. **For an honest evaluation, exclude all four:
+> `iaq`, `co2`, `voc`, `gas`.**
 
 ### What to ask the AI agent
 
@@ -159,7 +168,8 @@ the confusion matrix on the final fold.
 > - Calendar: `hour`, `day_of_week`, `is_weekend` (binary)
 > - Lags on temperature and humidity: shift by 1h, 6h, 24h
 > - Auxiliary sensors at the current row: `temp`, `hum`, `lux`,
->   `pressure` (do **not** include `iaq` — it defines the label)
+>   `pressure` (do **not** include `iaq`, `co2`, `voc`, or `gas` —
+>   they all come from the same gas sensor that defines the label)
 >
 > Drop the rows with NaN from the lag shifts. Then train a
 > `LogisticRegression(max_iter=1000)` and evaluate it with
@@ -171,20 +181,27 @@ the confusion matrix on the final fold.
 
 - Cross-validation gives you a *distribution* of scores, not a
   single point. The standard deviation tells you how robust the
-  model is across different time windows. A model with F1 = 0.75 ±
-  0.04 is genuinely solid; F1 = 0.75 ± 0.20 is a coin flip.
+  model is across different time windows. A model with F1 = 0.72 ±
+  0.05 is genuinely solid; F1 = 0.72 ± 0.20 is a coin flip.
 - `TimeSeriesSplit` is the only honest cross-validation for
   time-series classification. Regular k-fold would shuffle and
   leak the future, exactly as in Session 3.
-- Excluding IAQ from the features feels wrong, but is correct.
-  IAQ defines the label — including it would give the model a
-  trivially perfect predictor and teach you nothing.
+- "Exclude the label" is not enough. You must also exclude features
+  that are *correlated post-processing* of the same underlying
+  measurement. In this dataset, `co2`, `voc`, and `gas` are all
+  derivatives of the same gas reading the IAQ index uses.
 
 ### Common issues
 
 - The agent includes `iaq` as a feature anyway. Stop and ask:
   *"Where does my label come from?"* If you see F1 ≈ 1.0, that
   is the bug.
+- The agent includes `co2` or `voc`. Ask: *"What sensor does
+  the BME680 use to compute IAQ? What sensor does it use to
+  compute CO2?"* (Answer: the same MOX gas sensor. CO2 here is
+  not a real CO2 measurement; it is an estimate from the gas
+  resistance.) F1 in the 0.90s with only `co2`, `voc`, or `gas`
+  as a "non-IAQ" feature is a sign of this trap.
 - The agent uses `KFold` instead of `TimeSeriesSplit`. Ask:
   *"Why does this dataset need TimeSeriesSplit?"* (Answer:
   because shuffling rows in time would put a row from Monday
@@ -197,9 +214,12 @@ the confusion matrix on the final fold.
 
 Expect roughly:
 
-- **F1: 0.70–0.80 ± 0.04** across the five folds
+- **F1: 0.70–0.75 ± 0.05** across the five folds
 - A meaningful jump above the rule-based baseline (you should
-  roughly double the F1)
+  see ~5–8 F1 points of improvement over Tier 1)
+
+If your F1 is suspiciously high (say, above 0.85), check whether
+you accidentally included a gas-sensor feature.
 
 ---
 
@@ -258,10 +278,16 @@ problem, not from which model has the higher F1.
 
 Expect roughly:
 
-- **F1: 0.78–0.85 ± 0.03**
-- Slightly higher than Tier 2; the gap is usually 5–10 points
-- Precision and recall in the 0.78–0.85 range, with a small
+- **F1: 0.74–0.80 ± 0.08**
+- A small improvement over Tier 2 — typically 2–5 F1 points
+- Precision and recall in the 0.70–0.85 range, with a small
   asymmetry (often recall > precision for this problem)
+
+The improvement over Tier 2 is smaller than you might hope, and that
+is itself a finding worth discussing: in this dataset, ventilation
+need is largely determined by the school schedule, which both LogReg
+and Random Forest pick up well. The added flexibility of the forest
+helps a little, but not dramatically.
 
 ---
 

@@ -26,8 +26,10 @@ you know Python and sklearn syntax. Follow these rules strictly:
 
 ## Classification Rules (Session 4 — CRITICAL)
 
-This session is about classification. There is one specific trap that you
-must NOT fall into, even when it would seem helpful:
+This session is about classification. There are two leakage traps that you
+must NOT fall into, even when they would seem helpful:
+
+### Trap 1: IAQ as a feature
 
 - **NEVER proactively add `iaq` as a feature.** The label `needs_vent` is
   defined as `iaq > 100`. Including `iaq` as a feature would let any model
@@ -39,6 +41,29 @@ must NOT fall into, even when it would seem helpful:
   it: "I notice the label `needs_vent` is derived from `iaq`. Are you sure
   you want IAQ as a feature?" If I confirm, do it. If I do not respond,
   do not add it.
+
+### Trap 2: Other gas-sensor-derived columns
+
+The BME680 sensor in the meiluft::Stick computes `iaq`, `co2`, `voc`, and
+`gas` from the same underlying MOX gas-resistance reading. These columns
+are post-processed views of the same physical signal that defines the
+label. Including them as features is a subtler form of leakage — the
+model effectively sees IAQ in disguise.
+
+- **By default, also exclude `co2`, `voc`, and `gas`** from the feature
+  list, the same way you exclude `iaq`. Tell me you have done so when
+  building features.
+- If I explicitly ask for `co2`, `voc`, or `gas` as a feature, **ask me
+  once** before adding it: "I notice that `co2` / `voc` / `gas` is
+  computed from the same gas sensor that defines the label. Are you sure
+  you want it as a feature?" If I confirm, do it. If I do not respond,
+  do not add it.
+- The honest "iaq-blind" feature set for this exercise is: `temp`, `hum`,
+  `lux`, `pressure`, plus calendar features and lag features on those
+  same non-gas-sensor columns.
+
+### Other rules
+
 - **NEVER use `train_test_split` on this time-series data.** The data has
   a chronological order and shuffling causes temporal leakage (a row from
   Monday 10:00 in train, Monday 10:05 in test). Always either slice the
@@ -84,6 +109,9 @@ pedagogical traps are intentional:
 
 - The IAQ-as-feature trap (data leakage) — the student should
   discover this themselves
+- The gas-sensor-proxy trap (subtler leakage) — `co2`, `voc`, and
+  `gas` are post-processed views of the same gas-resistance reading
+  IAQ uses; including them is leakage in disguise
 - The accuracy-on-imbalanced-classes trap — accuracy looks high
   even when the model misses every positive case
 - The shuffle-on-time-series trap — same as in Session 3
