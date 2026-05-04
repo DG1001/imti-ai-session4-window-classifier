@@ -128,10 +128,11 @@ For this rule, on this dataset, expect roughly:
 
 - Accuracy: 0.78–0.82
 - Precision: 0.65–0.75
-- Recall: 0.60–0.70
-- **F1: 0.65–0.70** ← *this is your floor*
+- Recall: 0.60–0.75
+- **F1: 0.70–0.75** ← *this is your reference point*
 
-Write down your F1. It is the number every later tier has to beat.
+Write down your F1. Every later tier will be compared against it —
+and you may be surprised by what does, and does not, manage to beat it.
 
 ---
 
@@ -214,12 +215,18 @@ one standard deviation, plus the confusion matrix on the final fold.
 
 Expect roughly:
 
-- **F1: 0.70–0.75 ± 0.05** across the five folds
-- A meaningful jump above the rule-based baseline (you should
-  see ~5–8 F1 points of improvement over Tier 1)
+- **F1: 0.70–0.75 averaged across folds, but with high variance — std around 0.15–0.20**
+- The mean F1 is very close to the rule-based baseline. That is a real
+  finding, not a bug — see the discussion at the end of Tier 3.
 
 If your F1 is suspiciously high (say, above 0.85), check whether
 you accidentally included a gas-sensor feature.
+
+If individual fold F1 scores swing wildly (one fold near 1.0, another
+below 0.5), that is normal: with only ~50 hours per fold and the
+quirks of any single school week, the model is sensitive to which
+window it is tested on. **This is exactly why we do cross-validation
+instead of trusting a single split.**
 
 ---
 
@@ -278,16 +285,52 @@ problem, not from which model has the higher F1.
 
 Expect roughly:
 
-- **F1: 0.74–0.80 ± 0.08**
-- A small improvement over Tier 2 — typically 2–5 F1 points
-- Precision and recall in the 0.70–0.85 range, with a small
-  asymmetry (often recall > precision for this problem)
+- **F1: 0.70–0.75 averaged across folds, std around 0.20**
+- Precision and recall both in the 0.70–0.80 range, both with
+  high std across folds
+- The mean F1 may be slightly above, equal to, or even slightly below
+  Tier 2. The Random Forest does **not** reliably beat the simpler
+  Logistic Regression on this problem.
 
-The improvement over Tier 2 is smaller than you might hope, and that
-is itself a finding worth discussing: in this dataset, ventilation
-need is largely determined by the school schedule, which both LogReg
-and Random Forest pick up well. The added flexibility of the forest
-helps a little, but not dramatically.
+This is the most important finding of the whole exercise. Read the
+next section carefully.
+
+### The bigger lesson — "ML didn't help, and that is the answer"
+
+If you compare the three tiers honestly, they all land within a few
+points of each other:
+
+| Tier  | Model                    | F1   |
+|-------|--------------------------|------|
+| 1     | Rule: `temp > 21 °C`     | ~0.73 |
+| 2     | Logistic Regression + CV | ~0.72 ± 0.18 |
+| 3     | Random Forest + CV       | ~0.71 ± 0.22 |
+
+Three things to notice:
+
+1. **The simple rule is competitive with both ML models.** A single
+   threshold on temperature ties or beats two well-engineered
+   classifiers. That is not a failure of the ML; it is a property
+   of the problem. School-room ventilation need is dominated by
+   the daily/weekly schedule and a temperature signal that already
+   captures most of the structure. There is no rich non-linear
+   pattern for the forest to exploit.
+
+2. **The Random Forest does not beat Logistic Regression.** The
+   theoretical advantage of trees — capturing feature interactions —
+   does not pay off when the underlying signal is essentially
+   linear in the features.
+
+3. **The high cross-validation variance is informative.** With ~50
+   hours per fold, a single quiet weekend or atypical holiday
+   stretch shifts F1 by 30 points. The mean is honest, but no single
+   fold's number should be trusted. **This is exactly what
+   cross-validation is designed to reveal.**
+
+Write this up in your notebook. Engineering teams that ship ML
+where a simple rule would do are wasting effort that could have
+gone elsewhere. Recognising when ML is not the answer is part of
+the job.
 
 ---
 
@@ -301,6 +344,9 @@ Whatever stage you reached, write down — for yourself — answers to:
 4. Which features did the Random Forest lean on most?
 5. Did you choose precision or recall as the more important metric
    for this application? Why?
+6. Compare your three F1 numbers. Did the more complex model win?
+   If not, why not — and what would you tell a manager who wanted
+   you to "use deep learning to make it better"?
 
 We will discuss in the wrap-up.
 
